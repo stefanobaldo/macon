@@ -55,6 +55,7 @@ End the session as soon as the work finishes, instead of waiting out the clock:
     macon run --max 12 -- ./nightly-job.sh        # ends when the process exits
     macon done                                    # the work says it is finished
     macon undone                                  # withdraws a pending done
+    macon busy --probe                            # is any agent session mid-turn?
     macon on 8 --busy-check 'pgrep -q myjob' \
               --on-expire extend --max 12          # extends while your check says busy
 
@@ -188,12 +189,16 @@ armed to accept it.
 Arming is `--await-done`, on `macon on` or `macon run`: it honours an ambient
 `macon done --auto` from a host's hooks — see `integrations/` — and is off
 unless asked, because an unrelated session must not be able to end a night it
-knows nothing about.
+knows nothing about. While any agent session is mid-turn — even inside one long
+tool call that emits nothing for an hour — the end is not proposed; the hooks
+track occupancy, not just activity. `macon busy` is the verb behind that: the
+hooks call `--auto` to mark a session mid-turn, and anything that wants to know
+whether the machine is quiet asks with `--probe`.
 
 ## Optional integrations
 
 `integrations/claude-code/` ships optional Claude Code hooks that end a session
-when every agent session on the machine has gone quiet — arm with
+once every agent session on the machine has finished its turn — arm with
 `--await-done` to let them. Nothing in `install.sh` installs them.
 
 ## Uninstall

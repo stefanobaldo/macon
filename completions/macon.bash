@@ -10,7 +10,7 @@ _macon() {
     prev=${COMP_WORDS[COMP_CWORD-1]}
     cmd=${COMP_WORDS[1]}
 
-    local subcommands='on run off done undone status report saved log failsafe version help'
+    local subcommands='on run off done undone busy status report saved log failsafe version help'
     local on_opts='--max --on-expire --extend-by --busy-check
                    --hook-end --hook-warn --pre-warn --interval
                    --allow-battery --no-failsafe --no-announce --await-done
@@ -29,7 +29,7 @@ _macon() {
             return
             ;;
         --max | --extend-by | --pre-warn | --interval | --busy-check | \
-        --hook-end | --hook-warn | --grace)
+        --hook-end | --hook-warn | --grace | --host-pid)
             return
             ;;
         --out | --session | --since)
@@ -53,6 +53,9 @@ _macon() {
             ;;
         undone)
             mapfile -t COMPREPLY < <(compgen -W '--auto' -- "$cur")
+            ;;
+        busy)
+            mapfile -t COMPREPLY < <(compgen -W '--auto --probe --host-pid' -- "$cur")
             ;;
         failsafe)
             mapfile -t COMPREPLY < <(compgen -W 'install remove status' -- "$cur")

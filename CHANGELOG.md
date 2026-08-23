@@ -30,8 +30,23 @@ cut when it has been, and is the first version anyone else is meant to install.
   what a hook needs.
 - The Claude Code integration installs three hooks instead of a skill: `Stop`
   proposes the end with a ten-minute grace, and any prompt or tool call in any
-  session withdraws it. The end lands only when every session has been quiet
-  for the whole grace — on any model, since the model no longer decides.
+  session withdraws it. The end lands only when every session has finished its
+  turn and stayed finished for the whole grace — on any model, since the model
+  no longer decides. The hooks maintain the occupancy ledger below; a `Stop`
+  that reports background work still running proposes nothing, and the
+  installer's `--remove` clears the ledger along with the hooks.
+- `macon busy` and the session-occupancy ledger it maintains. A host's hooks
+  mark a session mid-turn with `busy --auto` and clear it when the turn ends,
+  so a session working silently inside one long tool call is not mistaken for a
+  session that has gone away; `busy --probe` asks whether any session is still
+  working. The ledger is kept whether or not a night is armed, which is what
+  lets you arm macon with work already running.
+- An ambient `macon done --auto` defers to the ledger: it proposes nothing
+  while any session is mid-turn, and the countdown asks again before the end
+  lands. An explicit `macon done` is unaffected — a human outranks a ledger of
+  agent sessions.
+- `macon status` reports when the end is being held, naming how many host
+  sessions are mid-turn on its `awaiting:` row.
 
 ### Fixed
 

@@ -14,7 +14,7 @@ for _s in "mac overnight" "macon on" "macon off" "macon status" "macon report" \
 done
 
 # Every subcommand in the CLI usage must appear in the README.
-for _c in on run off 'done' undone status report saved log failsafe; do
+for _c in on run off 'done' undone busy status report saved log failsafe; do
     assert_ok "the README documents the '$_c' subcommand" grep -qF "macon $_c" "$README"
 done
 
@@ -88,9 +88,14 @@ BASH_C="$REPO_DIR/completions/macon.bash"
 ZSH_C="$REPO_DIR/completions/_macon"
 assert_ok "the bash completion exists" test -f "$BASH_C"
 assert_ok "the zsh completion exists" test -f "$ZSH_C"
-for _c in on run off 'done' undone status report saved log failsafe version help; do
-    assert_ok "bash completion offers '$_c'" grep -qF "$_c" "$BASH_C"
-    assert_ok "zsh completion offers '$_c'" grep -qF "$_c" "$ZSH_C"
+#
+# Matched as a whole word, not as a substring: `grep -F busy` is satisfied by
+# the `--busy-check` option both files already carry, so the plain form passed
+# for a verb neither completion had ever heard of.
+for _c in on run off 'done' undone busy status report saved log failsafe version help; do
+    _pat="(^|[^-[:alnum:]_])$_c([^-[:alnum:]_]|$)"
+    assert_ok "bash completion offers '$_c'" grep -qE "$_pat" "$BASH_C"
+    assert_ok "zsh completion offers '$_c'" grep -qE "$_pat" "$ZSH_C"
 done
 
 # --- the launchd daemon the docs now promise --------------------------------
