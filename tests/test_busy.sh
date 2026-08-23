@@ -305,6 +305,32 @@ assert_ok "a stale target renames nothing" test ! -e "$_dsent"
 assert_ok "and leaves the pending file alone" test -f "$_dpend"
 rm -f "$_dsent" "$_dpend" "$MACON_STATE/fake-occupied" "$(sess_desc_path)"
 
+# --- status reports the ledger on an awaiting session -------------------------
+#
+# The row exists so that a night that is being held reads as held rather than
+# as one that simply has not ended yet.
+
+# The rows live in the armed-session branch, so a live helper has to be there
+# for any of this to be reached. The fake's process table is scripted, so it
+# is retired by hand afterwards.
+STUB_PID=4242
+printf '%s\n' "$STUB_PID" > "$(sess_pid_path)"
+printf 'macon-helper start x\n' > "$MACON_STATE/fake/proc_$STUB_PID"
+
+_desc_await 1
+rm -f "$(cli_busy_dir)"/*
+assert_contains "$(cli_cmd_status)" "awaiting:" "the awaiting row survives"
+fake_set proc_cmd_777 "claude w"
+cli_busy_mark s-w 777
+assert_contains "$(cli_cmd_status)" "mid-turn" \
+    "an occupied ledger is named on the awaiting row"
+cli_busy_clear s-w
+case "$(cli_cmd_status)" in
+    *mid-turn*) _assert_fail "a quiet ledger adds nothing to the row" ;;
+    *) printf '  ok: a quiet ledger adds nothing to the row\n' ;;
+esac
+rm -f "$MACON_STATE/fake/proc_$STUB_PID" "$(sess_desc_path)"
+
 unset MACON_FAKE_NOW
 teardown_state
 printf 'test_busy: all assertions passed\n'
