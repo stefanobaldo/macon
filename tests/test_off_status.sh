@@ -623,6 +623,81 @@ sess_set "$_d" sentinel_path "$_sent"
 
 retire_stub_helper
 
+# --- done --auto: the ambient form --------------------------------------------
+#
+# A hook runs this from every Claude Code session on the machine. It must act
+# only on a session that asked (await_done=1), and it must NEVER print or exit
+# non-zero: a hook that exits 2 blocks the host's event, so a loud failure here
+# would be macon interfering with someone's work.
+#
+# Its own fixture, because the block ends by removing the descriptor: a live
+# stub helper so the ordinary paths are exercised, and the same launch stub the
+# grace window used so nothing here waits on a real sleep.
+start_stub_helper
+MACON_DONE_CMD="printf 'stub %s %s %s\n' \"\$MACON_DONE_GRACE\""
+MACON_DONE_CMD="$MACON_DONE_CMD \"\$MACON_DONE_PENDING\" \"\$MACON_DONE_SENTINEL\""
+MACON_DONE_CMD="$MACON_DONE_CMD > \"\$MACON_STATE/spawned\""
+
+_auto_out=$MACON_STATE/auto.out
+_auto_done() {
+    cli_cmd_done --auto "$@" > "$_auto_out" 2>&1
+}
+
+# No session at all.
+rm -f "$(sess_desc_path)"
+assert_ok "done --auto exits 0 with no session" _auto_done
+assert_eq "" "$(cat "$_auto_out")" "and says nothing"
+
+# A session that did not ask.
+_desc_await 0
+rm -f "$_sent" "$_pend"
+assert_ok "done --auto exits 0 on a session without await_done" _auto_done --grace 0
+assert_eq "" "$(cat "$_auto_out")" "and says nothing"
+assert_ok "and writes no sentinel" test ! -e "$MACON_STATE/t-await.done"
+
+# A session that asked: acts like done, silently.
+_desc_await 1
+_asent=$MACON_STATE/t-await.done
+_apend=$MACON_STATE/t-await.pending
+rm -f "$_asent" "$_apend"
+assert_ok "done --auto exits 0 on a session that asked" _auto_done --grace 0
+assert_eq "" "$(cat "$_auto_out")" "and still says nothing"
+assert_ok "and writes the sentinel" test -f "$_asent"
+
+# Already finished: silent, and no second file.
+assert_ok "done --auto exits 0 over a present sentinel" _auto_done
+assert_eq "" "$(cat "$_auto_out")" "and says nothing"
+
+# With a grace, the pending file appears and the child is spawned exactly as
+# for an explicit done -- the same MACON_DONE_CMD stub catches it.
+rm -f "$_asent" "$_apend" "$MACON_STATE/spawned"
+assert_ok "done --auto with a grace exits 0" _auto_done --grace 60
+assert_ok "and writes the pending file" test -f "$_apend"
+assert_ok "and spawns the child" test -f "$MACON_STATE/spawned"
+assert_eq "" "$(cat "$_auto_out")" "and says nothing"
+
+# Root is still refused -- silently, since this is the hook's path.
+# shellcheck disable=SC2317,SC2329
+cli_uid() { printf '0\n'; }
+rm -f "$_asent" "$_apend"
+assert_ok "done --auto exits 0 as root" _auto_done --grace 0
+assert_ok "but writes nothing" test ! -e "$_asent"
+# shellcheck disable=SC2317,SC2329
+cli_uid() { id -u; }
+
+# An explicit done on a session armed WITHOUT the flag still works: the flag
+# governs ambient signals only. This is the assertion that keeps
+# `make all && macon done` honest.
+_desc_await 0
+rm -f "$_asent" "$_apend"
+assert_ok "an explicit done ignores await_done" cli_cmd_done --grace 0
+assert_ok "and writes the sentinel" test -f "$_asent"
+rm -f "$_asent" "$_apend"
+rm -f "$(sess_desc_path)"
+
+retire_stub_helper
+unset MACON_DONE_CMD
+
 # --- the session's end takes its files with it --------------------------------
 #
 # `macon off` ends sessions the helper is not around to close, so it owns the
