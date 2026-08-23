@@ -1499,7 +1499,18 @@ cli_cmd_status() {
         fi
         _cli_row "policy:" "$(sess_get "$_d" policy) / completion: $(sess_get "$_d" completion)"
         if [ "$(sess_get "$_d" await_done)" = "1" ]; then
-            _cli_row "awaiting:" "an ambient done -- a host's hooks may end this session"
+            # The ledger's own answer, on the row that promises the night can
+            # end by itself: a night being held open by a session still
+            # working looks exactly like one that has simply not ended yet,
+            # and only this row can tell the reader which it is.
+            _busy_n=$(cli_busy_live_count)
+            if [ "$_busy_n" -gt 0 ]; then
+                _cli_row "awaiting:" \
+                    "an ambient done -- held: $_busy_n host session(s) mid-turn"
+            else
+                _cli_row "awaiting:" \
+                    "an ambient done -- a host's hooks may end this session"
+            fi
         fi
 
         # The push channel's state, and the only place the path is named --
