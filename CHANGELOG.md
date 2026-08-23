@@ -89,10 +89,11 @@ cut when it has been, and is the first version anyone else is meant to install.
 
 ### Removed
 
-- The `macon-sentinel` skill. It fired in 3 of 9 agent sessions on the models
-  that noticed it at all and 1 of 9 on Sonnet, and the only wording that fired
-  reliably fired on every turn. The integration's installer removes a stale
-  copy.
+- The `macon-sentinel` skill. As shipped, its description fired in 3 of 9 agent
+  sessions. A variant tuned until it fired reliably -- 9 of 9 on Opus and on
+  Fable -- still fired 1 of 9 on Sonnet and never on Haiku, and it fired on
+  every turn rather than at the end of the work. No description cleared both
+  bars. The integration's installer removes a stale copy.
 - The `--sentinel` flag. Every session now carries a sentinel path, so asking
   for one asked for something already true. The path is no longer printed when
   arming; `macon status` names it.
