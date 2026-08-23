@@ -38,18 +38,49 @@ print(n)' "$SETTINGS"
 assert_ok "install creates the settings file" sh "$INSTALL"
 assert_ok "the file is valid JSON" python3 -c "import json;json.load(open('$SETTINGS'))"
 assert_eq "3" "$(count_macon_hooks)" "three hooks were written"
-assert_contains "$(hook_cmd Stop)" "/opt/fake/macon done --auto --grace 600" \
-    "Stop proposes the end with a 600s grace"
+# The hook lines carry the occupancy protocol: busy on the turn-opening
+# events, done on Stop, and a LITERAL $PPID that the hook shell resolves to
+# the host process at event time -- an installer that expanded it would bake
+# in its own transient pid.
+# shellcheck disable=SC2016  # unexpanded is precisely what is asserted
+PPID_LITERAL='$PPID'
+assert_contains "$(hook_cmd Stop)" \
+    "/opt/fake/macon done --auto --grace 600 --host-pid $PPID_LITERAL" \
+    "Stop proposes the end with a 600s grace, naming the host session"
 assert_contains "$(hook_cmd Stop)" "|| true" "and can never fail the host"
-assert_contains "$(hook_cmd UserPromptSubmit)" "/opt/fake/macon undone --auto" \
-    "a prompt withdraws it"
-assert_contains "$(hook_cmd PreToolUse)" "/opt/fake/macon undone --auto" \
-    "a tool call withdraws it"
+assert_contains "$(hook_cmd UserPromptSubmit)" \
+    "/opt/fake/macon busy --auto --host-pid $PPID_LITERAL" \
+    "a prompt marks the session mid-turn"
+assert_contains "$(hook_cmd PreToolUse)" \
+    "/opt/fake/macon busy --auto --host-pid $PPID_LITERAL" \
+    "a tool call marks it too"
 assert_eq "" "$(hook_cmd SubagentStop)" "SubagentStop is not wired"
+
+case "$(cat "$SETTINGS")" in
+    *'undone --auto'*) _assert_fail "the undone hook line is gone" ;;
+    *) printf '  ok: the undone hook line is gone\n' ;;
+esac
 
 # Idempotent: a second run leaves exactly three.
 assert_ok "a second install succeeds" sh "$INSTALL"
 assert_eq "3" "$(count_macon_hooks)" "and does not duplicate the hooks"
+
+# A machine that installed the previous hooks gets them replaced, not joined:
+# the marker strip is the migration.
+python3 - "$SETTINGS" <<'MIGRATE'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["hooks"]["UserPromptSubmit"].append(
+    {"hooks": [{"type": "command",
+                "command": "/old/macon undone --auto >/dev/null 2>&1 || true # macon-await-done"}]})
+json.dump(d, open(sys.argv[1], "w"))
+MIGRATE
+assert_ok "a reinstall over the previous hooks succeeds" sh "$INSTALL"
+assert_eq "3" "$(count_macon_hooks)" "and still leaves exactly three"
+case "$(cat "$SETTINGS")" in
+    *'undone --auto'*) _assert_fail "a stale hook line is replaced on reinstall" ;;
+    *) printf '  ok: a stale hook line is replaced on reinstall\n' ;;
+esac
 
 # Unrelated content survives both a merge and a removal.
 python3 -c 'import json
@@ -80,5 +111,15 @@ export MACON_PYTHON
 assert_fail "install without python3 exits non-zero" sh "$INSTALL"
 assert_contains "$(sh "$INSTALL" 2>&1)" "PreToolUse" "and prints the snippet to paste"
 unset MACON_PYTHON
+
+# --remove clears the ledger: removing the hooks removes what maintains it.
+MACON_STATE="$T/state"
+export MACON_STATE
+mkdir -p "$MACON_STATE/busy"
+: > "$MACON_STATE/busy/stale-entry"
+assert_ok "install before the removal" sh "$INSTALL"
+assert_ok "--remove succeeds again" sh "$INSTALL" --remove
+assert_ok "--remove clears the busy ledger" test ! -d "$MACON_STATE/busy"
+unset MACON_STATE
 
 rm -rf "$T"
