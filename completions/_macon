@@ -13,6 +13,7 @@ _macon() {
         'off:restore the power configuration now'
         'done:declare the work finished, without a password'
         'undone:withdraw a pending done before its grace runs out'
+        'busy:mark or probe host-session occupancy (for hooks)'
         'status:show the current state'
         'report:render an HTML report of past sessions'
         'saved:show the stored power snapshot'
@@ -67,6 +68,11 @@ _macon() {
                     ;;
                 undone)
                     _arguments '--auto[silent form for hooks; acts only on a session armed --await-done]'
+                    ;;
+                busy)
+                    _arguments '--auto[mark the calling host session mid-turn; silent form for hooks]' \
+                        '--probe[exit 1 if any host session is mid-turn]' \
+                        '--host-pid[the host session'"'"'s process id]:pid:'
                     ;;
                 log)
                     _arguments '--session[a single session by id]:id:'
