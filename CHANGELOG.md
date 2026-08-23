@@ -21,9 +21,23 @@ cut when it has been, and is the first version anyone else is meant to install.
   output instead of blocking it.
 - `macon status` reports the sentinel's path and whether the session has been
   marked finished.
+- `--await-done` on `macon on` and `macon run`: lets a host's hooks end the
+  session with `macon done --auto`. Off unless asked, so a session armed for a
+  `tmux` job cannot be ended by an unrelated agent session that happened to
+  finish.
+- `macon undone` withdraws a pending `macon done` before its grace runs out.
+  With `--auto`, both verbs are silent and exit 0 whatever they find, which is
+  what a hook needs.
+- The Claude Code integration installs three hooks instead of a skill: `Stop`
+  proposes the end with a ten-minute grace, and any prompt or tool call in any
+  session withdraws it. The end lands only when every session has been quiet
+  for the whole grace — on any model, since the model no longer decides.
 
 ### Fixed
 
+- A `done` countdown cancelled and replaced inside its own grace could be
+  renamed early by the first child. The child now verifies the target before
+  it renames.
 - `install.sh` no longer states that sudo will ask for a password. It is the only
   line in the project that promised a prompt, and it is wrong wherever sudo does
   not ask: a `NOPASSWD` rule, a timestamp still warm from an earlier `sudo`, or
@@ -75,6 +89,10 @@ cut when it has been, and is the first version anyone else is meant to install.
 
 ### Removed
 
+- The `macon-sentinel` skill. It fired in 3 of 9 agent sessions on the models
+  that noticed it at all and 1 of 9 on Sonnet, and the only wording that fired
+  reliably fired on every turn. The integration's installer removes a stale
+  copy.
 - The `--sentinel` flag. Every session now carries a sentinel path, so asking
   for one asked for something already true. The path is no longer printed when
   arming; `macon status` names it.

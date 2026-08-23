@@ -54,6 +54,7 @@ End the session as soon as the work finishes, instead of waiting out the clock:
 
     macon run --max 12 -- ./nightly-job.sh        # ends when the process exits
     macon done                                    # the work says it is finished
+    macon undone                                  # withdraws a pending done
     macon on 8 --busy-check 'pgrep -q myjob' \
               --on-expire extend --max 12          # extends while your check says busy
 
@@ -178,12 +179,22 @@ of output still get out; `--grace <seconds>` sets that window, and `--grace 0`
 skips it. `macon status` names the file and reports whether the session has been
 marked finished.
 
+A `done` that has not landed yet can be withdrawn: `macon undone` cancels the
+countdown and leaves the session running, which is what makes the wait more than
+a delay. Both verbs also take `--auto`, the silent form a host's hooks use — it
+prints nothing, exits 0 whatever it finds, and acts only on a session that was
+armed to accept it.
+
+Arming is `--await-done`, on `macon on` or `macon run`: it honours an ambient
+`macon done --auto` from a host's hooks — see `integrations/` — and is off
+unless asked, because an unrelated session must not be able to end a night it
+knows nothing about.
+
 ## Optional integrations
 
-`integrations/claude-code/` ships an optional skill that teaches an agent to run
-`macon done` when its work is finished, so an interactive session ends the moment
-the work is done rather than at the deadline. It is opt-in and installed
-separately — `install.sh` never touches it.
+`integrations/claude-code/` ships optional Claude Code hooks that end a session
+when every agent session on the machine has gone quiet — arm with
+`--await-done` to let them. Nothing in `install.sh` installs them.
 
 ## Uninstall
 

@@ -14,7 +14,7 @@ for _s in "mac overnight" "macon on" "macon off" "macon status" "macon report" \
 done
 
 # Every subcommand in the CLI usage must appear in the README.
-for _c in on run off 'done' status report saved log failsafe; do
+for _c in on run off 'done' undone status report saved log failsafe; do
     assert_ok "the README documents the '$_c' subcommand" grep -qF "macon $_c" "$README"
 done
 
@@ -55,6 +55,11 @@ done
 assert_ok "the README names the hook variable carrying them" \
     grep -qF "MACON_REASON" "$README"
 
+# The flag is the whole difference between a night that ends when the work
+# does and one an unrelated session can end. It has to be in the README, and it
+# has to be explained as opt-in.
+assert_ok "the README documents --await-done" grep -qF -- "--await-done" "$README"
+
 # The integration must not be wired into the main installer.
 assert_fail "install.sh does not install the Claude Code skill" \
     grep -qF "integrations" "$REPO_DIR/install.sh"
@@ -71,7 +76,7 @@ BASH_C="$REPO_DIR/completions/macon.bash"
 ZSH_C="$REPO_DIR/completions/_macon"
 assert_ok "the bash completion exists" test -f "$BASH_C"
 assert_ok "the zsh completion exists" test -f "$ZSH_C"
-for _c in on run off 'done' status report saved log failsafe version help; do
+for _c in on run off 'done' undone status report saved log failsafe version help; do
     assert_ok "bash completion offers '$_c'" grep -qF "$_c" "$BASH_C"
     assert_ok "zsh completion offers '$_c'" grep -qF "$_c" "$ZSH_C"
 done
