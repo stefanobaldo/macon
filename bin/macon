@@ -1248,6 +1248,92 @@ cli_cmd_undone() {
     return 0
 }
 
+# --- the occupancy ledger -----------------------------------------------------
+#
+# One file per host session, in the user's own state directory: which agent
+# sessions are mid-turn right now. `busy --auto` marks on the events that open
+# a turn; `done --auto` clears on the one that closes it; anything deciding
+# whether the machine is quiet reads it. Maintained unconditionally -- the
+# ledger describes the host, not the night -- which is what lets a session
+# armed mid-build see work that started before macon was armed: a ledger gated
+# by arming would start empty at arm time, and the session already inside its
+# long tool call would be invisible in exactly the case the flag exists for.
+#
+# Nothing privileged ever reads it. The helper still tests the sentinel's
+# existence and parses nothing.
+
+cli_busy_dir() {
+    printf '%s/busy\n' "$(cli_state_dir)"
+}
+
+# Reads the host's event JSON from stdin, publishing CLI_HOST_KEY (the
+# session's identity, already filename-safe: the sed pattern only matches ids
+# made of [A-Za-z0-9._-], so a hostile id yields no key at all) and
+# CLI_HOST_BG (1 when the payload names a background task still running).
+# Guarded by -t 0 so a hand-typed call never hangs on a terminal. Best-effort
+# by design: one sed over machine-written text, no JSON parser; a payload that
+# does not match yields nothing and the caller falls back to the host pid.
+#
+# The two variables ARE this function's return value -- a POSIX shell function
+# hands back one exit status and nothing else -- which is why the unused check
+# is disabled here: their consumers are `busy --auto`, `done --auto` and the
+# suite, not this body.
+# shellcheck disable=SC2034
+cli_host_event_read() {
+    CLI_HOST_KEY=
+    CLI_HOST_BG=0
+    [ -t 0 ] && return 0
+    IFS= read -r _line || :
+    [ -n "${_line:-}" ] || return 0
+    CLI_HOST_KEY=$(printf '%s\n' "$_line" \
+        | sed -n 's/.*"session_id":"\([A-Za-z0-9._-]\{1,\}\)".*/\1/p')
+    case $_line in
+        *'"background_tasks":[]'*) CLI_HOST_BG=0 ;;
+        *'"background_tasks":['*)  CLI_HOST_BG=1 ;;
+    esac
+}
+
+# An entry is live when its recorded pid still runs the command line recorded
+# beside it -- the recycling guard the helper's pid and the countdown child
+# already get, by exact comparison rather than pattern match.
+cli_busy_entry_live() {
+    _bpid=$(sed -n 's/^pid=//p' "$1" 2>/dev/null | head -1)
+    _bcmd=$(sed -n 's/^cmd=//p' "$1" 2>/dev/null | head -1)
+    _sess_is_number "$_bpid" || return 1
+    [ -n "$_bcmd" ] || return 1
+    [ "$(plat_process_command "$_bpid")" = "$_bcmd" ]
+}
+
+cli_busy_mark() {
+    _bdir=$(cli_busy_dir)
+    mkdir -p "$_bdir" 2>/dev/null || return 0
+    _bcmd=$(plat_process_command "$2")
+    # A pid that is already gone marks nothing: an entry with no liveness
+    # anchor could never be swept by anything but a guess.
+    [ -n "$_bcmd" ] || return 0
+    { printf 'pid=%s\n' "$2"; printf 'cmd=%s\n' "$_bcmd"; } > "$_bdir/$1" 2>/dev/null || :
+}
+
+cli_busy_clear() {
+    rm -f "$(cli_busy_dir)/$1" 2>/dev/null || :
+}
+
+# Counts live entries, sweeping the stale on the way: every reader leaves the
+# ledger cleaner than it found it, the only hygiene a directory written by
+# hooks and abandoned by crashes can have.
+cli_busy_live_count() {
+    _bn=0
+    for _bf in "$(cli_busy_dir)"/*; do
+        [ -f "$_bf" ] || continue
+        if cli_busy_entry_live "$_bf"; then
+            _bn=$((_bn + 1))
+        else
+            rm -f "$_bf"
+        fi
+    done
+    printf '%s\n' "$_bn"
+}
+
 _cli_row() {
     printf '%-17s %s\n' "$1" "$2"
 }

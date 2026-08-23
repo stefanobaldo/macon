@@ -176,6 +176,13 @@ plat_process_matches() {
     printf '%s\n' "$_cmd" | grep -q "$2"
 }
 
+# The same table, read whole rather than matched: `fake_set proc_cmd_<pid>`
+# gives that PID a command line, and an unscripted PID answers with nothing,
+# which is what a dead process looks like to the real ps.
+plat_process_command() {
+    fake_get "proc_cmd_$1"
+}
+
 # Writes N stub plists into DEST, where N is scripted by `fake_set pmprefs_files N`
 # (default 1), and fails when N is zero — mirroring the real unmatched-glob case.
 plat_backup_pmprefs() {

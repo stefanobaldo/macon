@@ -310,6 +310,14 @@ plat_process_matches() {
     ps -o command= -p "$1" 2>/dev/null | grep -q "$2"
 }
 
+# The full command line of a process, empty when it is gone. The occupancy
+# ledger compares this for EXACT equality against the line recorded at mark
+# time -- a pattern grep would let a command line containing regex characters
+# match the wrong process, and a command line is data, not a pattern.
+plat_process_command() {
+    ps -o command= -p "$1" 2>/dev/null
+}
+
 # Copies the PowerManagement preference plists into DEST. Returns non-zero
 # when nothing landed: /bin/sh passes an unmatched glob through literally, so
 # a bare `cp <glob>` cannot be trusted to have produced anything. Count what
