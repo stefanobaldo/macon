@@ -55,7 +55,12 @@ for t in "$TESTS_DIR"/test_*.sh; do
     fi
     total=$((total + 1))
     printf '%s\n' "$name"
-    if sh "$t"; then :; else failed=$((failed + 1)); fi
+    # stdin from /dev/null, always. `done --auto` and `busy --auto` read the
+    # host's event payload from stdin, guarded only against a terminal -- so a
+    # suite run from a caller whose stdin is an open pipe (an agent's tool
+    # call, a CI shell) would block forever inside a test rather than fail.
+    # A test's result must not depend on what its caller was holding open.
+    if sh "$t" < /dev/null; then :; else failed=$((failed + 1)); fi
 done
 
 printf '\n%d file(s), %d failed\n' "$total" "$failed"
