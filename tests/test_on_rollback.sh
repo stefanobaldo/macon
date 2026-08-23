@@ -332,8 +332,20 @@ assert_eq "busy_check" "$(sess_get "$I" completion)" "the pull source is stored"
 # because it is on every descriptor, alongside whatever the pull source is.
 assert_eq "$MACON_STATE/$(sess_get "$I" session_id).done" \
     "$(sess_get "$I" sentinel_path)" "the sentinel path is absolute and per-session"
+assert_eq "0" "$(sess_get "$I" await_done)" \
+    "the descriptor says ambient done is not awaited"
 assert_eq "$(id -un)" "$(sess_get "$I" user)" "the invoking user is recorded"
 assert_ok "the descriptor the helper installed is valid" sess_validate "$I"
+kill_stub
+
+# The opt-in is recorded the same way, on the same descriptor: a hook reads it
+# from disk at every event, so this field is the whole of the permission an
+# ambient `macon done --auto` is granted.
+clean_machine
+MACON_HELPER_CMD="sh '$STUB' \"\$MACON_DESC\""
+assert_ok "on accepts --await-done" try_on 8 --await-done
+assert_eq "1" "$(sess_get "$(sess_desc_path)" await_done)" \
+    "and the descriptor records it"
 kill_stub
 
 # The hand-over file is temporary and must not survive the session that used
