@@ -67,8 +67,20 @@ assert_ok "the integration ships its own installer" \
     test -f "$REPO_DIR/integrations/claude-code/install.sh"
 assert_ok "and explains the trade-off it makes" \
     test -f "$REPO_DIR/integrations/claude-code/README.md"
-assert_ok "and carries the skill itself" \
-    test -f "$REPO_DIR/integrations/claude-code/SKILL.md"
+
+# The integration is hooks now, not a skill. Its README is what a person reads
+# before letting hooks end their sessions, so the three facts that decide
+# whether it does what they expect are pinned: the flag, the grace, and the
+# one ordering rule.
+INT_README="$REPO_DIR/integrations/claude-code/README.md"
+assert_ok "the integration README names --await-done" \
+    grep -qF -- "--await-done" "$INT_README"
+assert_ok "and the Stop hook" grep -qF "Stop" "$INT_README"
+assert_ok "and the grace" grep -qF "600" "$INT_README"
+assert_ok "and says to arm while a session is running" \
+    grep -qiE "while .*(running|still)" "$INT_README"
+assert_fail "no skill file remains in the integration" \
+    test -e "$REPO_DIR/integrations/claude-code/SKILL.md"
 
 # Completions exist for both shells the CLI claims to support, and cover every
 # subcommand. A completion that silently lags the CLI teaches the wrong surface.

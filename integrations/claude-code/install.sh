@@ -1,31 +1,35 @@
 #!/bin/sh
-# Installs the optional macon sentinel skill for Claude Code.
+# Installs the macon hooks for Claude Code: three entries in the user's
+# ~/.claude/settings.json that propose the end of a session when an agent
+# stops, and withdraw it on any activity. See README.md beside this file.
 #
 # Separate from the repository's install.sh on purpose: that one asks for a root
 # password, writes to a system prefix and registers a LaunchDaemon. This one
-# copies a Markdown file into the user's home directory and needs no privilege
-# at all. Bundling them would mean an agent integration rode in on a root
-# install, which nobody asked for.
+# edits a JSON file in the user's home and needs no privilege at all. Bundling
+# them would mean an agent integration rode in on a root install, which nobody
+# asked for.
 #
-# Usage: sh integrations/claude-code/install.sh [--skills-dir DIR]
+# Usage: sh integrations/claude-code/install.sh [--remove] [--settings FILE]
 set -u
 
-SRC_DIR=$(cd "$(dirname "$0")" && pwd)
+SETTINGS=${MACON_CLAUDE_SETTINGS:-$HOME/.claude/settings.json}
 SKILLS_DIR=${MACON_SKILLS_DIR:-$HOME/.claude/skills}
-DEST_NAME=macon-sentinel
+PYTHON=${MACON_PYTHON:-python3}
+MODE=install
 
 while [ $# -gt 0 ]; do
     case $1 in
-        --skills-dir)
+        --remove) MODE=remove; shift ;;
+        --settings)
             if [ $# -lt 2 ]; then
-                printf 'macon: --skills-dir needs a directory\n' >&2
+                printf 'macon: --settings needs a file\n' >&2
                 exit 1
             fi
-            SKILLS_DIR=$2
+            SETTINGS=$2
             shift 2
             ;;
         -h | --help)
-            printf 'usage: sh install.sh [--skills-dir DIR]\n'
+            printf 'usage: sh install.sh [--remove] [--settings FILE]\n'
             exit 0
             ;;
         *)
@@ -35,30 +39,99 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-# Refused rather than escalated. Installing this as root would write the skill
-# into root's home, where the agent that needs it will never look -- and would
-# leave a root-owned directory inside a user's ~/.claude for the same reason
-# macon's own installer refuses root.
+# Refused rather than escalated: root's settings file is not the one the
+# agent reads, and a root-owned ~/.claude is a mess to undo.
 if [ "$(id -u)" -eq 0 ]; then
-    printf 'macon: do not run this with sudo -- it installs into your own home.\n' >&2
+    printf 'macon: do not run this with sudo -- it edits your own settings.\n' >&2
     exit 1
 fi
 
-if [ ! -f "$SRC_DIR/SKILL.md" ]; then
-    printf 'macon: SKILL.md is missing from %s\n' "$SRC_DIR" >&2
+# The absolute path, resolved now: a hook does not inherit an interactive
+# shell's PATH. MACON_BIN exists for the tests.
+MACON_BIN=${MACON_BIN:-$(command -v macon 2>/dev/null || :)}
+if [ -z "$MACON_BIN" ] && [ "$MODE" = install ]; then
+    printf 'macon: macon is not on PATH; install it first (sh install.sh)\n' >&2
     exit 1
 fi
 
-DEST="$SKILLS_DIR/$DEST_NAME"
-if ! mkdir -p "$DEST"; then
-    printf 'macon: could not create %s\n' "$DEST" >&2
+# Every command carries the marker, which is how a later run finds its own
+# entries and nobody else's. Redirected and `|| true`d because a hook that
+# exits non-zero blocks the host's event: a macon that is absent, refusing or
+# broken must never stop a tool call or keep an agent from stopping.
+MARK='# macon-await-done'
+CMD_STOP="$MACON_BIN done --auto --grace 600 >/dev/null 2>&1 || true $MARK"
+CMD_UNDO="$MACON_BIN undone --auto >/dev/null 2>&1 || true $MARK"
+
+SNIPPET=$(cat <<EOF
+{
+  "hooks": {
+    "Stop":             [{"hooks": [{"type": "command", "command": "$CMD_STOP"}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "$CMD_UNDO"}]}],
+    "PreToolUse":       [{"hooks": [{"type": "command", "command": "$CMD_UNDO"}]}]
+  }
+}
+EOF
+)
+
+if ! command -v "$PYTHON" >/dev/null 2>&1; then
+    printf 'macon: python3 is needed to edit %s safely and was not found.\n' "$SETTINGS" >&2
+    printf 'macon: merge this into the file by hand:\n%s\n' "$SNIPPET" >&2
     exit 1
 fi
 
-if ! cp "$SRC_DIR/SKILL.md" "$DEST/SKILL.md"; then
-    printf 'macon: could not write %s/SKILL.md\n' "$DEST" >&2
+# The one JSON edit. Everything that is not a macon entry is carried through
+# untouched; macon's own entries are replaced, not appended, so the script is
+# idempotent. A settings file that does not exist yet is created; one that does
+# not parse is left alone and reported.
+if ! "$PYTHON" - "$SETTINGS" "$MODE" "$MARK" "$CMD_STOP" "$CMD_UNDO" <<'PY'
+import json, os, sys
+path, mode, mark, cmd_stop, cmd_undo = sys.argv[1:6]
+try:
+    with open(path) as f:
+        data = json.load(f)
+except FileNotFoundError:
+    data = {}
+except ValueError as e:
+    sys.stderr.write("macon: %s is not valid JSON (%s); not touching it\n" % (path, e))
+    sys.exit(1)
+hooks = data.setdefault("hooks", {})
+def strip(entries):
+    out = []
+    for entry in entries:
+        kept = [h for h in entry.get("hooks", []) if mark not in h.get("command", "")]
+        if kept or not entry.get("hooks"):
+            entry = dict(entry); entry["hooks"] = kept; out.append(entry)
+    return out
+for ev in list(hooks):
+    hooks[ev] = strip(hooks[ev])
+    if not hooks[ev]:
+        del hooks[ev]
+if mode == "install":
+    for ev, cmd in (("Stop", cmd_stop), ("UserPromptSubmit", cmd_undo), ("PreToolUse", cmd_undo)):
+        hooks.setdefault(ev, []).append({"hooks": [{"type": "command", "command": cmd}]})
+if not hooks:
+    del data["hooks"]
+os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+tmp = path + ".macon.tmp"
+with open(tmp, "w") as f:
+    json.dump(data, f, indent=2); f.write("\n")
+os.replace(tmp, path)
+PY
+then
     exit 1
 fi
 
-printf 'installed the macon sentinel skill into %s\n' "$DEST"
-printf 'start a session with: macon on 8, and let the agent run: macon done\n'
+# The skill this integration used to ship. A machine that installed it before
+# the hooks would otherwise carry both triggers.
+if [ -d "$SKILLS_DIR/macon-sentinel" ]; then
+    rm -rf "$SKILLS_DIR/macon-sentinel"
+    printf 'removed the old macon-sentinel skill from %s\n' "$SKILLS_DIR"
+fi
+
+if [ "$MODE" = remove ]; then
+    printf 'removed the macon hooks from %s\n' "$SETTINGS"
+    exit 0
+fi
+
+printf 'installed the macon hooks into %s\n' "$SETTINGS"
+printf 'arm with: macon on 8 --await-done   (while the agent session is running)\n'
