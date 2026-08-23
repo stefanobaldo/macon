@@ -12,6 +12,7 @@ _macon() {
         'run:keep it awake while a command runs'
         'off:restore the power configuration now'
         'done:declare the work finished, without a password'
+        'undone:withdraw a pending done before its grace runs out'
         'status:show the current state'
         'report:render an HTML report of past sessions'
         'saved:show the stored power snapshot'
@@ -34,6 +35,7 @@ _macon() {
         '--allow-battery[allow starting on battery]'
         '--no-failsafe[allow starting without the boot failsafe]'
         '--no-announce[do not speak when the lid closes]'
+        '--await-done[honour an ambient done from a host'"'"'s hooks]'
         '--quiet[say nothing at all: implies --no-announce]'
     )
 
@@ -60,7 +62,11 @@ _macon() {
                         '--session[a single session by id]:id:'
                     ;;
                 done)
-                    _arguments '--grace[seconds to wait before the sentinel lands]:seconds:'
+                    _arguments '--grace[seconds to wait before the sentinel lands]:seconds:' \
+                        '--auto[silent form for hooks; acts only on a session armed --await-done]'
+                    ;;
+                undone)
+                    _arguments '--auto[silent form for hooks; acts only on a session armed --await-done]'
                     ;;
                 log)
                     _arguments '--session[a single session by id]:id:'
