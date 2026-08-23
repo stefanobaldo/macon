@@ -183,6 +183,64 @@ assert_ok "and swept it" test ! -e "$(cli_busy_dir)/s-p"
 # Bare `macon busy` is a usage error, not a silent success.
 assert_fail "bare busy refuses" cli_cmd_busy
 
+# --- done --auto against the ledger -------------------------------------------
+#
+# A Stop is where the two halves meet: it clears its own entry, and it proposes
+# an end only if what is left is quiet. Proposing an end that is known to be
+# premature is the defect the ledger exists to remove.
+
+MACON_DONE_CMD="printf 'stub %s %s\n' \"\$MACON_DONE_AUTO\" \"\$MACON_DONE_SELF\" > \"\$MACON_STATE/spawned\""
+_dsent=$MACON_STATE/t-busy.done
+_dpend=$MACON_STATE/t-busy.pending
+_done_out=$MACON_STATE/done.out
+_auto_done() { cli_cmd_done --auto "$@" > "$_done_out" 2>&1; }
+
+# Occupied: another session is mid-turn, so a Stop proposes nothing.
+_desc_await 1
+fake_set proc_cmd_555 "claude other"
+cli_busy_mark s-other 555
+rm -f "$_dsent" "$_dpend"
+printf '{"session_id":"s-self","background_tasks":[]}\n' | _auto_done --grace 60
+assert_eq "0" "$?" "done --auto exits 0 against an occupied ledger"
+assert_eq "" "$(cat "$_done_out")" "and says nothing"
+assert_ok "and proposes nothing" test ! -e "$_dpend"
+assert_ok "and writes no sentinel" test ! -e "$_dsent"
+
+# The Stop clears its own entry even when it cannot propose.
+fake_set proc_cmd_666 "claude self"
+cli_busy_mark s-self 666
+printf '{"session_id":"s-self","background_tasks":[]}\n' | _auto_done --grace 60
+assert_ok "a Stop clears its own ledger entry" test ! -e "$(cli_busy_dir)/s-self"
+
+# Quiet: the proposal lands, marked as ambient.
+cli_busy_clear s-other
+rm -f "$_dpend"
+printf '{"session_id":"s-self","background_tasks":[]}\n' | _auto_done --grace 60
+assert_ok "done --auto proposes against a quiet ledger" test -f "$_dpend"
+assert_contains "$(cat "$_dpend")" "auto=1" "and the pending is marked ambient"
+
+# Background work still running: keep the entry, propose nothing.
+rm -f "$_dpend" "$(cli_busy_dir)"/*
+printf '{"session_id":"s-self","background_tasks":[{"id":"b","status":"running"}]}\n' \
+    | _auto_done --grace 60 --host-pid 666
+assert_ok "background work keeps the session marked" test -f "$(cli_busy_dir)/s-self"
+assert_ok "and proposes nothing" test ! -e "$_dpend"
+rm -f "$(cli_busy_dir)"/*
+
+# An explicit done ignores the ledger entirely: a human outranks it.
+fake_set proc_cmd_555 "claude other"
+cli_busy_mark s-other 555
+rm -f "$_dsent" "$_dpend"
+assert_ok "an explicit done ignores an occupied ledger" cli_cmd_done --grace 60
+assert_ok "and its pending lands" test -f "$_dpend"
+assert_contains "$(cat "$_dpend")" "auto=0" "unmarked: the child must not veto it"
+
+# The child is handed the provenance and macon's own path, which is how it
+# asks the question again at maturity.
+assert_contains "$(cat "$MACON_STATE/spawned")" "stub 0 " "the child is told this one is explicit"
+rm -f "$_dsent" "$_dpend" "$(cli_busy_dir)"/* "$(sess_desc_path)"
+unset MACON_DONE_CMD
+
 unset MACON_FAKE_NOW
 teardown_state
 printf 'test_busy: all assertions passed\n'
