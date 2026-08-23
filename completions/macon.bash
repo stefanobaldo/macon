@@ -49,7 +49,7 @@ _macon() {
             mapfile -t COMPREPLY < <(compgen -W '--session' -- "$cur")
             ;;
         done)
-            mapfile -t COMPREPLY < <(compgen -W '--grace --auto' -- "$cur")
+            mapfile -t COMPREPLY < <(compgen -W '--grace --auto --host-pid' -- "$cur")
             ;;
         undone)
             mapfile -t COMPREPLY < <(compgen -W '--auto' -- "$cur")
