@@ -992,19 +992,21 @@ MACON_DONE_GRACE_DEFAULT=120
 # the same reason cli_start_session gives for the helper owning its own root
 # context from the start.
 cli_cmd_done() {
-    # The uid goes through cli_uid and the check fails closed on an unreadable
-    # one -- see the comment above cli_check_not_root; a bare
-    # `[ "$(id -u)" -eq 0 ]` here is the shape that guard exists to stop.
-    if ! cli_check_not_root "$(cli_uid)" 'macon done' \
-        "it writes a file in your own state directory and needs no privilege"; then
-        return 1
-    fi
-
+    _auto=0
     _grace=$MACON_DONE_GRACE_DEFAULT
     while [ $# -gt 0 ]; do
         case $1 in
+            # The ambient form, for a host's hooks. It acts only on a session
+            # that asked (await_done=1) and otherwise does nothing -- and in
+            # EVERY case it is silent and exits 0. A Claude Code hook that
+            # exits 2 blocks the event it was called for, so a macon that
+            # complained from inside a hook would be a macon stopping someone's
+            # tool call. The contract is that this can only ever shorten a
+            # night, never get in its way.
+            --auto) _auto=1; shift ;;
             --grace)
                 if [ $# -lt 2 ]; then
+                    [ "$_auto" -eq 1 ] && return 0
                     macon_warn "--grace needs a number of seconds"
                     return 1
                 fi
@@ -1013,31 +1015,53 @@ cli_cmd_done() {
                 # empty or over-long operand to `[ -ge ]`, and the grace
                 # reaches exactly that comparison against the ceiling below.
                 if ! _sess_is_number "$2"; then
+                    [ "$_auto" -eq 1 ] && return 0
                     macon_warn "--grace needs a whole number of seconds: '$2'"
                     return 1
                 fi
                 _grace=$2
                 shift 2
                 ;;
-            *)  macon_warn "unknown argument: $1"
+            *)  [ "$_auto" -eq 1 ] && return 0
+                macon_warn "unknown argument: $1"
                 return 1 ;;
         esac
     done
 
+    # The uid goes through cli_uid and the check fails closed on an unreadable
+    # one -- see the comment above cli_check_not_root; a bare
+    # `[ "$(id -u)" -eq 0 ]` here is the shape that guard exists to stop.
+    if [ "$_auto" -eq 1 ]; then
+        [ "$(cli_uid)" = "0" ] && return 0
+    elif ! cli_check_not_root "$(cli_uid)" 'macon done' \
+        "it writes a file in your own state directory and needs no privilege"; then
+        return 1
+    fi
+
     _d=$(sess_desc_path)
     if [ ! -f "$_d" ]; then
+        [ "$_auto" -eq 1 ] && return 0
         macon_warn "no session is armed; there is nothing to finish"
         return 1
+    fi
+
+    # The permission an ambient signal needs, and the only thing that separates
+    # it from an explicit one. A script line or a typed command carries its own
+    # intent; a hook fired from whatever session happened to stop does not.
+    if [ "$_auto" -eq 1 ] && [ "$(sess_get "$_d" await_done)" != "1" ]; then
+        return 0
     fi
 
     _sent=$(sess_get "$_d" sentinel_path)
     case "$_sent" in
         /*) ;;
-        *)  macon_warn "this session carries no usable sentinel path"
+        *)  [ "$_auto" -eq 1 ] && return 0
+            macon_warn "this session carries no usable sentinel path"
             return 1 ;;
     esac
 
     if [ -e "$_sent" ]; then
+        [ "$_auto" -eq 1 ] && return 0
         printf 'already marked finished; macon restores at its next poll.\n'
         return 0
     fi
@@ -1045,19 +1069,22 @@ cli_cmd_done() {
     # Nothing is polling, so promising a restore would be false. Still worth
     # leaving the file: `macon status` reports it, and whoever heals the session
     # finds it already declared finished.
-    if ! sess_helper_alive; then
+    if ! sess_helper_alive && [ "$_auto" -eq 0 ]; then
         macon_warn "no live helper -- nothing is polling for this file"
         macon_warn "run 'macon status', and 'macon off' to restore by hand"
     fi
 
     if [ "$_grace" -eq 0 ]; then
         if ! printf 'done\n' > "$_sent"; then
+            [ "$_auto" -eq 1 ] && return 0
             macon_warn "could not write $_sent"
             return 1
         fi
-        printf 'marked finished.\n'
-        printf 'macon restores at its next poll, within %ss.\n' \
-            "$(sess_get "$_d" interval)"
+        if [ "$_auto" -eq 0 ]; then
+            printf 'marked finished.\n'
+            printf 'macon restores at its next poll, within %ss.\n' \
+                "$(sess_get "$_d" interval)"
+        fi
         return 0
     fi
 
@@ -1065,7 +1092,7 @@ cli_cmd_done() {
     _pend="${_sent%.done}.pending"
 
     _ceil=$(sess_get "$_d" hard_ceiling)
-    if _sess_is_number "$_ceil" && [ "$_target" -ge "$_ceil" ]; then
+    if _sess_is_number "$_ceil" && [ "$_target" -ge "$_ceil" ] && [ "$_auto" -eq 0 ]; then
         macon_warn "the grace outlasts the hard ceiling; the session ends there first"
     fi
 
@@ -1074,6 +1101,7 @@ cli_cmd_done() {
     # one whose child died, and a dead countdown that cannot be seen is worse
     # than one that never started.
     if ! printf '%s\n' "$_target" > "$_pend"; then
+        [ "$_auto" -eq 1 ] && return 0
         macon_warn "could not write $_pend"
         return 1
     fi
@@ -1102,10 +1130,12 @@ cli_cmd_done() {
     fi
     eval "$_cmd"
 
-    printf 'marked finished; the sentinel lands at %s (%ss from now).\n' \
-        "$(date -r "$_target" '+%H:%M')" "$_grace"
-    printf 'macon restores at its next poll after that, within %ss.\n' \
-        "$(sess_get "$_d" interval)"
+    if [ "$_auto" -eq 0 ]; then
+        printf 'marked finished; the sentinel lands at %s (%ss from now).\n' \
+            "$(date -r "$_target" '+%H:%M')" "$_grace"
+        printf 'macon restores at its next poll after that, within %ss.\n' \
+            "$(sess_get "$_d" interval)"
+    fi
     return 0
 }
 
