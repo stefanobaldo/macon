@@ -707,8 +707,10 @@ rm -f "$_asent" "$_apend" "$MACON_STATE/spawned"
 MACON_DONE_STUB_PID=4242
 export MACON_DONE_STUB_PID
 assert_ok "done with a grace succeeds" cli_cmd_done --grace 60
-assert_eq "pid=4242" "$(sed -n 2p "$_apend")" \
-    "the pending file's second line names the child"
+assert_eq "auto=0" "$(sed -n 2p "$_apend")" \
+    "the pending file's second line carries the proposal's provenance"
+assert_eq "pid=4242" "$(sed -n 3p "$_apend")" \
+    "and its last line names the child"
 assert_ok "and the first line is still the target" \
     _sess_is_number "$(head -1 "$_apend")"
 assert_contains "$(cat "$MACON_STATE/spawned")" "$(head -1 "$_apend")" \
@@ -719,7 +721,9 @@ unset MACON_DONE_STUB_PID
 # file whose target was rewritten by a later done: it must leave the file alone.
 # Against a file whose target matches: it must rename.
 _child() {
-    # Mirrors the command cli_cmd_done spawns, minus nohup/sleep/&.
+    # The target half of the command cli_cmd_done spawns, on its own: this
+    # block is about the target check and nothing else. The occupancy check
+    # the real child also carries is exercised in tests/test_busy.sh.
     sh -c '[ "$(head -1 "$2" 2>/dev/null)" = "$4" ] && mv -f "$2" "$3"' \
         sh 0 "$_apend" "$_asent" "$1"
 }

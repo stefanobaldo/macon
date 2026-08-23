@@ -1002,6 +1002,7 @@ MACON_DONE_GRACE_DEFAULT=120
 cli_cmd_done() {
     _auto=0
     _grace=$MACON_DONE_GRACE_DEFAULT
+    _hostpid=
     while [ $# -gt 0 ]; do
         case $1 in
             # The ambient form, for a host's hooks. It acts only on a session
@@ -1030,6 +1031,19 @@ cli_cmd_done() {
                 _grace=$2
                 shift 2
                 ;;
+            # The host process this Stop belongs to, written by the installer
+            # as $PPID so the hook shell resolves it at event time. It is only
+            # ever used to KEEP a ledger entry -- a Stop that clears one needs
+            # no pid at all.
+            --host-pid)
+                if [ $# -lt 2 ]; then
+                    [ "$_auto" -eq 1 ] && return 0
+                    macon_warn "--host-pid needs a process id"
+                    return 1
+                fi
+                _hostpid=$2
+                shift 2
+                ;;
             *)  [ "$_auto" -eq 1 ] && return 0
                 macon_warn "unknown argument: $1"
                 return 1 ;;
@@ -1044,6 +1058,23 @@ cli_cmd_done() {
     elif ! cli_check_not_root "$(cli_uid)" 'macon done' \
         "it writes a file in your own state directory and needs no privilege"; then
         return 1
+    fi
+
+    # The ledger half of a Stop, before any session gate: the ledger describes
+    # the host, not the night, so it is maintained whether or not a session is
+    # armed. A Stop that reports background work still running is not the end
+    # of the turn, whatever its name says -- keep the session marked and
+    # propose nothing.
+    if [ "$_auto" -eq 1 ]; then
+        cli_host_event_read
+        _hkey=${CLI_HOST_KEY:-$_hostpid}
+        if [ "$CLI_HOST_BG" -eq 1 ]; then
+            if _sess_is_number "$_hostpid"; then
+                cli_busy_mark "$_hkey" "$_hostpid"
+            fi
+            return 0
+        fi
+        [ -n "$_hkey" ] && cli_busy_clear "$_hkey"
     fi
 
     _d=$(sess_desc_path)
@@ -1071,6 +1102,16 @@ cli_cmd_done() {
     if [ -e "$_sent" ]; then
         [ "$_auto" -eq 1 ] && return 0
         printf 'already marked finished; macon restores at its next poll.\n'
+        return 0
+    fi
+
+    # An ambient proposal defers to any session still mid-turn: proposing an
+    # end known to be premature is the defect the ledger exists to remove. The
+    # occupied session's own Stop proposes afresh when its turn ends.
+    #
+    # Explicit intent is exempt -- a human outranks a ledger of agent sessions
+    # their declaration may have nothing to do with.
+    if [ "$_auto" -eq 1 ] && [ "$(cli_busy_live_count)" -gt 0 ]; then
         return 0
     fi
 
@@ -1108,7 +1149,7 @@ cli_cmd_done() {
     # it is what lets `macon status` tell a countdown that is still running from
     # one whose child died, and a dead countdown that cannot be seen is worse
     # than one that never started.
-    if ! printf '%s\n' "$_target" > "$_pend"; then
+    if ! printf '%s\nauto=%s\n' "$_target" "$_auto" > "$_pend"; then
         [ "$_auto" -eq 1 ] && return 0
         macon_warn "could not write $_pend"
         return 1
@@ -1133,11 +1174,24 @@ cli_cmd_done() {
     # MACON_DONE_CMD replaces the launch wholesale, the way MACON_HELPER_CMD
     # does for the helper's: the suite must never wait on a real sleep. A stub
     # has no `$!`, so it may name its pretend child in MACON_DONE_STUB_PID.
+    #
+    # The child is handed the proposal's provenance and macon's own path as
+    # well, so that an ambient proposal can ask the occupancy question a second
+    # time before it lands. $0 is resolved here, where PATH and the working
+    # directory are still the caller's, rather than inside a detached child
+    # that has neither.
+    case $0 in
+        /*) _self=$0 ;;
+        *)  _self=$(command -v -- "$0" 2>/dev/null || printf '%s\n' "$0") ;;
+    esac
     MACON_DONE_GRACE=$_grace
     MACON_DONE_PENDING=$_pend
     MACON_DONE_SENTINEL=$_sent
     MACON_DONE_TARGET=$_target
+    MACON_DONE_AUTO=$_auto
+    MACON_DONE_SELF=$_self
     export MACON_DONE_GRACE MACON_DONE_PENDING MACON_DONE_SENTINEL MACON_DONE_TARGET
+    export MACON_DONE_AUTO MACON_DONE_SELF
     _cmd=${MACON_DONE_CMD:-}
     if [ -z "$_cmd" ]; then
         _cmd="nohup sh -c 'sleep \"\$1\"; [ \"\$(head -1 \"\$2\" 2>/dev/null)\" = \"\$4\" ] && mv -f \"\$2\" \"\$3\"' sh"
