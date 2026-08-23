@@ -514,9 +514,9 @@ rm -f "$_sent" "$_pend"
 
 # The launch is replaced the way cli_start_session already lets MACON_HELPER_CMD
 # replace the helper's, so the suite never waits on a real sleep.
-MACON_DONE_CMD="printf 'stub %s %s %s\n' \"\$MACON_DONE_GRACE\""
+MACON_DONE_CMD="printf 'stub %s %s %s %s\n' \"\$MACON_DONE_GRACE\""
 MACON_DONE_CMD="$MACON_DONE_CMD \"\$MACON_DONE_PENDING\" \"\$MACON_DONE_SENTINEL\""
-MACON_DONE_CMD="$MACON_DONE_CMD > \"\$MACON_STATE/spawned\""
+MACON_DONE_CMD="$MACON_DONE_CMD \"\$MACON_DONE_TARGET\" > \"\$MACON_STATE/spawned\""
 
 assert_ok "done with a grace succeeds" cli_cmd_done --grace 60
 assert_ok "the pending file appears immediately" test -f "$_pend"
@@ -634,9 +634,9 @@ retire_stub_helper
 # stub helper so the ordinary paths are exercised, and the same launch stub the
 # grace window used so nothing here waits on a real sleep.
 start_stub_helper
-MACON_DONE_CMD="printf 'stub %s %s %s\n' \"\$MACON_DONE_GRACE\""
+MACON_DONE_CMD="printf 'stub %s %s %s %s\n' \"\$MACON_DONE_GRACE\""
 MACON_DONE_CMD="$MACON_DONE_CMD \"\$MACON_DONE_PENDING\" \"\$MACON_DONE_SENTINEL\""
-MACON_DONE_CMD="$MACON_DONE_CMD > \"\$MACON_STATE/spawned\""
+MACON_DONE_CMD="$MACON_DONE_CMD \"\$MACON_DONE_TARGET\" > \"\$MACON_STATE/spawned\""
 
 _auto_out=$MACON_STATE/auto.out
 _auto_done() {
@@ -693,6 +693,46 @@ rm -f "$_asent" "$_apend"
 assert_ok "an explicit done ignores await_done" cli_cmd_done --grace 0
 assert_ok "and writes the sentinel" test -f "$_asent"
 rm -f "$_asent" "$_apend"
+rm -f "$(sess_desc_path)"
+
+# --- the pending file names its child, and the child checks before it moves ---
+#
+# With `undone` a countdown can be cancelled and a new one started inside the
+# old one's sleep. The old child must not rename the NEW file early, so it
+# verifies the target it was given is still the one in the file. And `undone`
+# needs the child's pid to kill it, so the file carries that too.
+
+_desc_await 1
+rm -f "$_asent" "$_apend" "$MACON_STATE/spawned"
+MACON_DONE_STUB_PID=4242
+export MACON_DONE_STUB_PID
+assert_ok "done with a grace succeeds" cli_cmd_done --grace 60
+assert_eq "pid=4242" "$(sed -n 2p "$_apend")" \
+    "the pending file's second line names the child"
+assert_ok "and the first line is still the target" \
+    _sess_is_number "$(head -1 "$_apend")"
+assert_contains "$(cat "$MACON_STATE/spawned")" "$(head -1 "$_apend")" \
+    "the child is handed the target it must verify"
+unset MACON_DONE_STUB_PID
+
+# The real child's command, run synchronously with the sleep removed, against a
+# file whose target was rewritten by a later done: it must leave the file alone.
+# Against a file whose target matches: it must rename.
+_child() {
+    # Mirrors the command cli_cmd_done spawns, minus nohup/sleep/&.
+    sh -c '[ "$(head -1 "$2" 2>/dev/null)" = "$4" ] && mv -f "$2" "$3"' \
+        sh 0 "$_apend" "$_asent" "$1"
+}
+rm -f "$_asent"
+printf '1700000600\npid=1\n' > "$_apend"
+_child 1700000500 || :
+assert_ok "a child with a stale target leaves the pending file" test -f "$_apend"
+assert_ok "and writes no sentinel" test ! -e "$_asent"
+_child 1700000600
+assert_ok "a child with the current target renames it" test -f "$_asent"
+assert_ok "and the pending file is gone" test ! -e "$_apend"
+rm -f "$_asent" "$_apend" "$MACON_STATE/spawned"
+
 rm -f "$(sess_desc_path)"
 
 retire_stub_helper

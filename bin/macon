@@ -1116,19 +1116,39 @@ cli_cmd_done() {
     # get wrong. mv is atomic within a filesystem and both files are siblings,
     # so the helper never sees a half-written sentinel.
     #
+    # The child gets the TARGET as well as the paths, and renames only if the
+    # file still carries that target. Without this, a countdown cancelled by
+    # `undone` and replaced by a later `done` would be renamed early by the
+    # first child when its sleep ended -- 500 seconds early in the ordinary
+    # interactive case, where Stop fires every turn.
+    #
     # MACON_DONE_CMD replaces the launch wholesale, the way MACON_HELPER_CMD
-    # does for the helper's: the suite must never wait on a real sleep.
+    # does for the helper's: the suite must never wait on a real sleep. A stub
+    # has no `$!`, so it may name its pretend child in MACON_DONE_STUB_PID.
     MACON_DONE_GRACE=$_grace
     MACON_DONE_PENDING=$_pend
     MACON_DONE_SENTINEL=$_sent
-    export MACON_DONE_GRACE MACON_DONE_PENDING MACON_DONE_SENTINEL
+    MACON_DONE_TARGET=$_target
+    export MACON_DONE_GRACE MACON_DONE_PENDING MACON_DONE_SENTINEL MACON_DONE_TARGET
     _cmd=${MACON_DONE_CMD:-}
     if [ -z "$_cmd" ]; then
-        _cmd="nohup sh -c 'sleep \"\$1\"; mv -f \"\$2\" \"\$3\"' sh"
+        _cmd="nohup sh -c 'sleep \"\$1\"; [ \"\$(head -1 \"\$2\" 2>/dev/null)\" = \"\$4\" ] && mv -f \"\$2\" \"\$3\"' sh"
         _cmd="$_cmd \"\$MACON_DONE_GRACE\" \"\$MACON_DONE_PENDING\""
-        _cmd="$_cmd \"\$MACON_DONE_SENTINEL\" >/dev/null 2>&1 &"
+        _cmd="$_cmd \"\$MACON_DONE_SENTINEL\" \"\$MACON_DONE_TARGET\" >/dev/null 2>&1 &"
+        eval "$_cmd"
+        _child_pid=$!
+    else
+        eval "$_cmd"
+        _child_pid=${MACON_DONE_STUB_PID:-}
     fi
-    eval "$_cmd"
+
+    # The pid goes into the file AFTER the spawn, as a second line: `status`
+    # reads line 1 and is unaffected, `undone` reads line 2 to find what to
+    # kill. Appended rather than rewritten so the target the child was handed
+    # is the target on disk at every instant.
+    if [ -n "$_child_pid" ]; then
+        printf 'pid=%s\n' "$_child_pid" >> "$_pend"
+    fi
 
     if [ "$_auto" -eq 0 ]; then
         printf 'marked finished; the sentinel lands at %s (%ss from now).\n' \
