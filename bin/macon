@@ -98,8 +98,12 @@ usage:
   macon run --max <hours> -- <cmd>
                                   keep it awake while <cmd> runs
   macon off                       restore power configuration now
-  macon done [--grace N]          declare the work finished; macon restores
+  macon done [--grace N] [--auto] declare the work finished; macon restores
                                   at its next poll, no password needed
+  macon undone [--auto]           withdraw a pending 'macon done' before
+                                  its grace runs out
+                                  (--auto: the silent form a host's hooks use;
+                                  acts only on a session armed --await-done)
   macon status                    show the current state
   macon report [--out FILE] [--since DATE] [--session ID]
                                   render an HTML report of past sessions
@@ -1159,6 +1163,91 @@ cli_cmd_done() {
     return 0
 }
 
+# Sends a signal to the countdown child. A seam, so the suite can observe the
+# kill without ever signalling a real process.
+cli_kill_child() {
+    kill "$1" 2>/dev/null || :
+}
+
+# Withdraws a pending `done`. This is what turns an ambient signal from a
+# judgement into a protocol: a host's Stop hook proposes the end with a long
+# grace, and any later activity -- a prompt, a tool call, in any session --
+# withdraws it. The end lands only when a proposal stood unchallenged for the
+# whole grace.
+#
+# Two things happen, in this order: the file goes, then the child. The file
+# is what the child checks before it renames, so removing it is already
+# sufficient; the kill is hygiene, so an interactive session does not
+# accumulate a sleeping sh per turn. The pid is signalled only if it still
+# looks like the countdown that wrote the file -- the same recycling guard the
+# helper's own pid gets.
+cli_cmd_undone() {
+    _auto=0
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --auto) _auto=1; shift ;;
+            *)  [ "$_auto" -eq 1 ] && return 0
+                macon_warn "unknown argument: $1"
+                return 1 ;;
+        esac
+    done
+
+    if [ "$_auto" -eq 1 ]; then
+        [ "$(cli_uid)" = "0" ] && return 0
+    elif ! cli_check_not_root "$(cli_uid)" 'macon undone' \
+        "it removes a file in your own state directory and needs no privilege"; then
+        return 1
+    fi
+
+    _d=$(sess_desc_path)
+    if [ ! -f "$_d" ]; then
+        [ "$_auto" -eq 1 ] && return 0
+        macon_warn "no session is armed; there is nothing to cancel"
+        return 1
+    fi
+
+    if [ "$_auto" -eq 1 ] && [ "$(sess_get "$_d" await_done)" != "1" ]; then
+        return 0
+    fi
+
+    _sent=$(sess_get "$_d" sentinel_path)
+    case "$_sent" in
+        /*) ;;
+        *)  [ "$_auto" -eq 1 ] && return 0
+            macon_warn "this session carries no usable sentinel path"
+            return 1 ;;
+    esac
+    _pend="${_sent%.done}.pending"
+
+    # Once the sentinel is down the helper may already have read it. There is
+    # nothing honest left to promise.
+    if [ -e "$_sent" ]; then
+        [ "$_auto" -eq 1 ] && return 0
+        macon_warn "too late: the session is already marked finished"
+        return 1
+    fi
+
+    if [ ! -f "$_pend" ]; then
+        [ "$_auto" -eq 1 ] && return 0
+        printf 'nothing pending; the session runs on.\n'
+        return 0
+    fi
+
+    _pid=$(sed -n 's/^pid=//p' "$_pend" 2>/dev/null | head -1)
+    rm -f "$_pend"
+
+    # The real child's command line carries the pending path as a positional
+    # argument, so the path is the pattern: specific to this session, and a
+    # recycled pid running anything else will not carry it.
+    if _sess_is_number "$_pid" && plat_process_matches "$_pid" "$_pend"; then
+        cli_kill_child "$_pid"
+    fi
+
+    [ "$_auto" -eq 1 ] && return 0
+    printf 'cancelled; the session runs on.\n'
+    return 0
+}
+
 _cli_row() {
     printf '%-17s %s\n' "$1" "$2"
 }
@@ -1842,6 +1931,7 @@ if [ -z "${MACON_CLI_SOURCED:-}" ]; then
         failsafe) shift; cli_cmd_failsafe "$@" ;;
         off) cli_cmd_off ;;
         done) shift; cli_cmd_done "$@" ;;
+        undone) shift; cli_cmd_undone "$@" ;;
         status) cli_cmd_status ;;
         saved) cli_cmd_saved ;;
         report) shift; cli_cmd_report "$@" ;;

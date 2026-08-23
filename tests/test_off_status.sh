@@ -733,7 +733,75 @@ assert_ok "a child with the current target renames it" test -f "$_asent"
 assert_ok "and the pending file is gone" test ! -e "$_apend"
 rm -f "$_asent" "$_apend" "$MACON_STATE/spawned"
 
+# --- macon undone -------------------------------------------------------------
+#
+# The other half of the protocol: activity withdraws a proposed end. Explicit
+# form refuses or reports; --auto is silent and exits 0 whatever it finds, for
+# the same reason done --auto does.
+
+_undone_out=$MACON_STATE/undone.out
+_auto_undone() { cli_cmd_undone --auto > "$_undone_out" 2>&1; }
+
 rm -f "$(sess_desc_path)"
+assert_fail "undone refuses with no session armed" cli_cmd_undone
+assert_ok "undone --auto exits 0 with no session" _auto_undone
+assert_eq "" "$(cat "$_undone_out")" "and says nothing"
+
+_desc_await 1
+rm -f "$_asent" "$_apend"
+assert_ok "undone with nothing pending succeeds" cli_cmd_undone
+assert_contains "$(cli_cmd_undone 2>&1)" "nothing" "and says there was nothing to cancel"
+
+# A pending file whose child is still the countdown: removed, child signalled.
+# The fake's process table stands in for ps; the kill goes through a seam so
+# the suite never signals a real pid.
+printf '%s\npid=4343\n' "$(( $(macon_now) + 600 ))" > "$_apend"
+fake_set proc_4343 "sh -c sleep 600; ... $_apend ..."
+_killed=""
+# shellcheck disable=SC2317,SC2329
+cli_kill_child() { _killed=$1; }
+assert_ok "undone removes a pending countdown" cli_cmd_undone
+assert_ok "the pending file is gone" test ! -e "$_apend"
+assert_eq "4343" "$_killed" "and the child was signalled"
+
+# A pid that no longer belongs to the countdown is left alone.
+printf '%s\npid=4344\n' "$(( $(macon_now) + 600 ))" > "$_apend"
+fake_set proc_4344 "something else entirely"
+_killed=""
+assert_ok "undone still removes the file" cli_cmd_undone
+assert_ok "the pending file is gone" test ! -e "$_apend"
+assert_eq "" "$_killed" "but a recycled pid is not signalled"
+
+# Too late: the sentinel has landed.
+printf 'done\n' > "$_asent"
+assert_fail "undone refuses over a present sentinel" cli_cmd_undone
+assert_contains "$(cli_cmd_undone 2>&1)" "too late" "and says it is too late"
+assert_ok "undone --auto exits 0 over a present sentinel" _auto_undone
+assert_eq "" "$(cat "$_undone_out")" "and says nothing"
+rm -f "$_asent"
+
+# --auto on a session that did not ask: silent, and the file stays.
+_desc_await 0
+printf '%s\npid=4345\n' "$(( $(macon_now) + 600 ))" > "$_apend"
+assert_ok "undone --auto exits 0 on a session without await_done" _auto_undone
+assert_ok "and leaves the pending file alone" test -f "$_apend"
+assert_eq "" "$(cat "$_undone_out")" "and says nothing"
+
+# Explicit undone ignores the flag, like explicit done.
+assert_ok "an explicit undone ignores await_done" cli_cmd_undone
+assert_ok "and removes the file" test ! -e "$_apend"
+
+# Root refused, the explicit way and the silent way.
+_desc_await 1
+printf '%s\npid=4346\n' "$(( $(macon_now) + 600 ))" > "$_apend"
+# shellcheck disable=SC2317,SC2329
+cli_uid() { printf '0\n'; }
+assert_fail "undone refuses to run as root" cli_cmd_undone
+assert_ok "undone --auto exits 0 as root" _auto_undone
+assert_ok "and neither touched the file" test -f "$_apend"
+# shellcheck disable=SC2317,SC2329
+cli_uid() { id -u; }
+rm -f "$_asent" "$_apend" "$(sess_desc_path)"
 
 retire_stub_helper
 unset MACON_DONE_CMD
