@@ -104,6 +104,10 @@ usage:
                                   its grace runs out
                                   (--auto: the silent form a host's hooks use;
                                   acts only on a session armed --await-done)
+  macon busy {--auto --host-pid N | --probe}
+                                  the occupancy ledger: --auto marks the
+                                  calling host session mid-turn (for hooks);
+                                  --probe asks if any session is (exit 1: yes)
   macon status                    show the current state
   macon report [--out FILE] [--since DATE] [--session ID]
                                   render an HTML report of past sessions
@@ -1334,6 +1338,58 @@ cli_busy_live_count() {
     printf '%s\n' "$_bn"
 }
 
+# The host-facing half of the ledger. --auto is the hook form: mark the calling
+# session mid-turn, then withdraw any pending done -- the second half is
+# exactly `undone --auto`, so it IS `undone --auto`, gates and all. --probe is
+# the reader's form: exit 0 quiet, 1 occupied, sweeping as it looks. The two
+# are exclusive; --auto wins, because its silence contract must hold against
+# any argument salad a settings file can produce.
+cli_cmd_busy() {
+    _auto=0
+    _probe=0
+    _hostpid=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --auto) _auto=1; shift ;;
+            --probe) _probe=1; shift ;;
+            --host-pid)
+                if [ $# -lt 2 ]; then
+                    [ "$_auto" -eq 1 ] && return 0
+                    macon_warn "--host-pid needs a process id"
+                    return 1
+                fi
+                _hostpid=$2
+                shift 2
+                ;;
+            *)  [ "$_auto" -eq 1 ] && return 0
+                macon_warn "unknown argument: $1"
+                return 1 ;;
+        esac
+    done
+
+    if [ "$_auto" -eq 1 ]; then
+        [ "$(cli_uid)" = "0" ] && return 0
+        cli_host_event_read
+        if _sess_is_number "$_hostpid"; then
+            cli_busy_mark "${CLI_HOST_KEY:-$_hostpid}" "$_hostpid"
+        fi
+        cli_cmd_undone --auto
+        return 0
+    fi
+
+    if [ "$_probe" -eq 1 ]; then
+        if [ "$(cli_busy_live_count)" -eq 0 ]; then
+            printf 'quiet: no host session is mid-turn.\n'
+            return 0
+        fi
+        printf 'occupied: a host session is mid-turn.\n'
+        return 1
+    fi
+
+    macon_warn "macon busy takes --auto (the hook form) or --probe"
+    return 1
+}
+
 _cli_row() {
     printf '%-17s %s\n' "$1" "$2"
 }
@@ -2018,6 +2074,7 @@ if [ -z "${MACON_CLI_SOURCED:-}" ]; then
         off) cli_cmd_off ;;
         done) shift; cli_cmd_done "$@" ;;
         undone) shift; cli_cmd_undone "$@" ;;
+        busy) shift; cli_cmd_busy "$@" ;;
         status) cli_cmd_status ;;
         saved) cli_cmd_saved ;;
         report) shift; cli_cmd_report "$@" ;;

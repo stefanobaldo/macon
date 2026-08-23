@@ -95,6 +95,94 @@ assert_eq "|0" "$(cat "$MACON_STATE/ev.out")" "a hostile session_id yields no ke
 printf '' | { cli_host_event_read; printf '%s|%s\n' "$CLI_HOST_KEY" "$CLI_HOST_BG"; } > "$MACON_STATE/ev.out"
 assert_eq "|0" "$(cat "$MACON_STATE/ev.out")" "an empty stdin yields nothing"
 
+# --- macon busy ---------------------------------------------------------------
+
+# A descriptor the CLI can read back, with the await_done flag set either way:
+# the ledger is unconditional, but the withdraw half is not.
+_desc_await() {
+    _d=$(sess_desc_path)
+    mkdir -p "$(dirname "$_d")"
+    sess_set "$_d" session_id t-busy
+    sess_set "$_d" completion none
+    sess_set "$_d" policy restore
+    sess_set "$_d" interval 300
+    sess_set "$_d" soft_deadline "$(( $(macon_now) + 3600 ))"
+    sess_set "$_d" hard_ceiling "$(( $(macon_now) + 7200 ))"
+    sess_set "$_d" sentinel_path "$MACON_STATE/t-busy.done"
+    sess_set "$_d" await_done "$1"
+}
+
+_busy_out=$MACON_STATE/busy.out
+_auto_busy() {
+    cli_cmd_busy --auto "$@" > "$_busy_out" 2>&1
+}
+
+# The hook form: marks the calling session and withdraws a pending done.
+# Silent and exit 0 in every state -- it is a hook command.
+fake_set proc_cmd_333 "claude --continue"
+_ev='{"session_id":"s-hook","hook_event_name":"PreToolUse"}'
+printf '%s\n' "$_ev" | _auto_busy --host-pid 333
+assert_eq "0" "$?" "busy --auto exits 0"
+assert_eq "" "$(cat "$_busy_out")" "and says nothing"
+assert_ok "and marks the session" test -f "$(cli_busy_dir)/s-hook"
+
+# No session_id on stdin: the pid is the key.
+printf '{}\n' | _auto_busy --host-pid 333
+assert_ok "the pid is the fallback key" test -f "$(cli_busy_dir)/333"
+
+# No pid at all: nothing recorded, still silent, still 0.
+rm -f "$(cli_busy_dir)"/*
+printf '%s\n' "$_ev" | _auto_busy
+assert_eq "0" "$?" "busy --auto without a pid exits 0"
+assert_eq "0" "$(cli_busy_live_count)" "and records nothing"
+
+# The withdraw half: with an armed session that asked, a pending done goes.
+_desc_await 1
+_bpend=$MACON_STATE/t-busy.pending
+printf '%s\n' "$(( $(macon_now) + 600 ))" > "$_bpend"
+printf '%s\n' "$_ev" | _auto_busy --host-pid 333
+assert_ok "busy --auto withdraws a pending done" test ! -e "$_bpend"
+
+# Without the flag, the pending stands: ambient signals need permission.
+_desc_await 0
+printf '%s\n' "$(( $(macon_now) + 600 ))" > "$_bpend"
+printf '%s\n' "$_ev" | _auto_busy --host-pid 333
+assert_ok "but not on a session that did not ask" test -f "$_bpend"
+rm -f "$_bpend" "$(sess_desc_path)"
+
+# Root: silent no-op, like every --auto form.
+# shellcheck disable=SC2317,SC2329
+cli_uid() { printf '0\n'; }
+rm -f "$(cli_busy_dir)"/*
+printf '%s\n' "$_ev" | _auto_busy --host-pid 333
+assert_eq "0" "$?" "busy --auto exits 0 as root"
+assert_eq "0" "$(cli_busy_live_count)" "and records nothing"
+# shellcheck disable=SC2317,SC2329
+cli_uid() { id -u; }
+
+# An argument salad from a settings file must not turn a hook loud: under
+# --auto every refusal is a silent exit 0.
+printf '%s\n' "$_ev" | _auto_busy --host-pid
+assert_eq "0" "$?" "busy --auto tolerates --host-pid with no value"
+assert_eq "" "$(cat "$_busy_out")" "and says nothing about it"
+printf '%s\n' "$_ev" | _auto_busy --nonsense
+assert_eq "0" "$?" "busy --auto tolerates an unknown argument"
+assert_eq "" "$(cat "$_busy_out")" "and says nothing about that either"
+
+# --- macon busy --probe -------------------------------------------------------
+
+rm -f "$(cli_busy_dir)"/*
+assert_ok "probe exits 0 on an empty ledger" cli_cmd_busy --probe
+fake_set proc_cmd_444 "claude x"
+cli_busy_mark s-p 444
+assert_fail "probe exits 1 with a live entry" cli_cmd_busy --probe
+rm -f "$MACON_STATE/fake/proc_cmd_444"
+assert_ok "probe exits 0 after sweeping a corpse" cli_cmd_busy --probe
+assert_ok "and swept it" test ! -e "$(cli_busy_dir)/s-p"
+
+# Bare `macon busy` is a usage error, not a silent success.
+assert_fail "bare busy refuses" cli_cmd_busy
+
 unset MACON_FAKE_NOW
 teardown_state
 printf 'test_busy: all assertions passed\n'
