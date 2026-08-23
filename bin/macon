@@ -993,6 +993,32 @@ cli_cmd_off() {
 # -- the grace sets a floor, and the poll is normally what binds.
 MACON_DONE_GRACE_DEFAULT=120
 
+# The countdown child's whole program, named here rather than written inline at
+# the launch, so the suite can run the very string production runs instead of a
+# copy of it that drifts. Assigned unconditionally: this is the CLI's own code
+# and not a seam anyone may replace from the environment.
+#
+# Its six arguments, in order: the grace, the pending file, the sentinel, the
+# target it must find in the pending file, whether the proposal was ambient,
+# and macon's own path.
+#
+# It verifies TWO things before it renames. The target, against a countdown
+# cancelled by `undone` and replaced by a later `done` -- the first child must
+# not rename the second one's file when its sleep ends. And, for an AMBIENT
+# proposal only, that no host session is mid-turn: the proposal-time check has
+# a race a millisecond wide, where a tool call in another session marks the
+# ledger before the pending file it would have withdrawn exists. An occupied
+# ledger -- or a probe that cannot run at all, macon since uninstalled --
+# withdraws the pending rather than leaving a corpse `status` would report as a
+# lost countdown; the occupied session's own Stop proposes afresh when its turn
+# ends. An explicit proposal carries auto=0 and is renamed on the target check
+# alone: a ledger of agent sessions may not veto a human's declaration.
+# shellcheck disable=SC2034  # consumed by the eval below, and by the suite
+MACON_DONE_CHILD="sleep \"\$1\"; [ \"\$(head -1 \"\$2\" 2>/dev/null)\" = \"\$4\" ] || exit 0"
+MACON_DONE_CHILD="$MACON_DONE_CHILD; if [ \"\$5\" = 1 ]; then"
+MACON_DONE_CHILD="$MACON_DONE_CHILD \"\$6\" busy --probe >/dev/null 2>&1 || { rm -f \"\$2\"; exit 0; }; fi"
+MACON_DONE_CHILD="$MACON_DONE_CHILD; mv -f \"\$2\" \"\$3\""
+
 # The unprivileged counterpart to `macon off`. It needs no root: the helper is
 # already root and already polling, so the whole job is to leave the file it is
 # looking for. That asymmetry is the point -- at 03:00 the sudo timestamp has
@@ -1163,13 +1189,8 @@ cli_cmd_done() {
     #
     # Positional arguments rather than interpolation, so there is no quoting to
     # get wrong. mv is atomic within a filesystem and both files are siblings,
-    # so the helper never sees a half-written sentinel.
-    #
-    # The child gets the TARGET as well as the paths, and renames only if the
-    # file still carries that target. Without this, a countdown cancelled by
-    # `undone` and replaced by a later `done` would be renamed early by the
-    # first child when its sleep ended -- 500 seconds early in the ordinary
-    # interactive case, where Stop fires every turn.
+    # so the helper never sees a half-written sentinel. What the child does
+    # with them is MACON_DONE_CHILD, above.
     #
     # MACON_DONE_CMD replaces the launch wholesale, the way MACON_HELPER_CMD
     # does for the helper's: the suite must never wait on a real sleep. A stub
@@ -1194,9 +1215,10 @@ cli_cmd_done() {
     export MACON_DONE_AUTO MACON_DONE_SELF
     _cmd=${MACON_DONE_CMD:-}
     if [ -z "$_cmd" ]; then
-        _cmd="nohup sh -c 'sleep \"\$1\"; [ \"\$(head -1 \"\$2\" 2>/dev/null)\" = \"\$4\" ] && mv -f \"\$2\" \"\$3\"' sh"
+        _cmd="nohup sh -c \"\$MACON_DONE_CHILD\" sh"
         _cmd="$_cmd \"\$MACON_DONE_GRACE\" \"\$MACON_DONE_PENDING\""
-        _cmd="$_cmd \"\$MACON_DONE_SENTINEL\" \"\$MACON_DONE_TARGET\" >/dev/null 2>&1 &"
+        _cmd="$_cmd \"\$MACON_DONE_SENTINEL\" \"\$MACON_DONE_TARGET\""
+        _cmd="$_cmd \"\$MACON_DONE_AUTO\" \"\$MACON_DONE_SELF\" >/dev/null 2>&1 &"
         eval "$_cmd"
         _child_pid=$!
     else

@@ -241,6 +241,70 @@ assert_contains "$(cat "$MACON_STATE/spawned")" "stub 0 " "the child is told thi
 rm -f "$_dsent" "$_dpend" "$(cli_busy_dir)"/* "$(sess_desc_path)"
 unset MACON_DONE_CMD
 
+# --- the child re-checks occupancy at maturity --------------------------------
+#
+# The proposal-time probe has a milliseconds-wide race: a PreToolUse can mark
+# the ledger between the Stop's probe and its write. So the check runs at both
+# ends -- and only for ambient proposals: an explicit done must not be vetoed
+# by a ledger of agent sessions.
+
+_desc_await 1
+
+# A fake `macon` for the child to probe: quiet, or occupied by a flag file.
+cat > "$MACON_STATE/fake-macon" <<'EOF'
+#!/bin/sh
+[ -e "${MACON_STATE}/fake-occupied" ] && exit 1
+exit 0
+EOF
+chmod +x "$MACON_STATE/fake-macon"
+
+# Not a copy of the production child: MACON_DONE_CHILD is the very string
+# cli_cmd_done hands to `sh -c`, so a child that drifts from this cannot pass
+# here. Run in the foreground with a grace of 0 -- the suite never sleeps.
+_child_run() {
+    sh -c "$MACON_DONE_CHILD" sh 0 "$_dpend" "$_dsent" "$1" "$2" "$3"
+}
+
+# Quiet: an ambient pending matures.
+rm -f "$_dsent" "$_dpend" "$MACON_STATE/fake-occupied"
+_t=$(( $(macon_now) + 60 ))
+printf '%s\nauto=1\n' "$_t" > "$_dpend"
+_child_run "$_t" 1 "$MACON_STATE/fake-macon"
+assert_ok "quiet: the ambient pending matured" test -f "$_dsent"
+assert_ok "and the pending is gone" test ! -e "$_dpend"
+
+# Occupied: decline AND withdraw -- no corpse for status to mourn.
+rm -f "$_dsent"
+printf '%s\nauto=1\n' "$_t" > "$_dpend"
+touch "$MACON_STATE/fake-occupied"
+_child_run "$_t" 1 "$MACON_STATE/fake-macon"
+assert_ok "occupied: no sentinel" test ! -e "$_dsent"
+assert_ok "occupied: the pending was withdrawn" test ! -e "$_dpend"
+
+# Unrunnable probe (macon since uninstalled): same as occupied -- absence of
+# evidence of quiet never ends a night.
+rm -f "$MACON_STATE/fake-occupied"
+printf '%s\nauto=1\n' "$_t" > "$_dpend"
+_child_run "$_t" 1 "$MACON_STATE/no-such-macon"
+assert_ok "unrunnable probe: no sentinel" test ! -e "$_dsent"
+assert_ok "unrunnable probe: the pending was withdrawn" test ! -e "$_dpend"
+
+# Explicit (auto=0): the ledger cannot veto a human.
+touch "$MACON_STATE/fake-occupied"
+printf '%s\nauto=0\n' "$_t" > "$_dpend"
+_child_run "$_t" 0 "$MACON_STATE/fake-macon"
+assert_ok "an explicit pending matures against an occupied ledger" test -f "$_dsent"
+assert_ok "and its pending is gone" test ! -e "$_dpend"
+
+# The target check still guards both: a pending rewritten by a later done is
+# left for that done's own child, probe or no probe.
+rm -f "$_dsent" "$MACON_STATE/fake-occupied"
+printf '%s\nauto=1\n' "$_t" > "$_dpend"
+_child_run "$(( _t - 100 ))" 1 "$MACON_STATE/fake-macon"
+assert_ok "a stale target renames nothing" test ! -e "$_dsent"
+assert_ok "and leaves the pending file alone" test -f "$_dpend"
+rm -f "$_dsent" "$_dpend" "$MACON_STATE/fake-occupied" "$(sess_desc_path)"
+
 unset MACON_FAKE_NOW
 teardown_state
 printf 'test_busy: all assertions passed\n'
