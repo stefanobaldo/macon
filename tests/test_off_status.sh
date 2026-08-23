@@ -417,6 +417,37 @@ case "$OUT" in
     *) assert_eq "loaded" "loaded" "an unparseable state still reads as loaded" ;;
 esac
 
+# --- --await-done in the descriptor and in status ----------------------------
+
+# The field is written on every session, explicitly 0 or 1, so a reader of the
+# descriptor never has to know whether an absent key means "old descriptor" or
+# "not asked". The helper never reads it; sess_validate ignores keys it does
+# not know, which is why this lands with no root-side change.
+_desc_await() {
+    _d=$(sess_desc_path)
+    mkdir -p "$(dirname "$_d")"
+    sess_set "$_d" session_id t-await
+    sess_set "$_d" completion none
+    sess_set "$_d" policy restore
+    sess_set "$_d" interval 300
+    sess_set "$_d" soft_deadline "$(( $(macon_now) + 3600 ))"
+    sess_set "$_d" hard_ceiling "$(( $(macon_now) + 7200 ))"
+    sess_set "$_d" sentinel_path "$MACON_STATE/t-await.done"
+    sess_set "$_d" await_done "$1"
+}
+
+start_stub_helper
+_desc_await 1
+assert_contains "$(cli_cmd_status)" "awaiting:" \
+    "status reports that an ambient done is awaited"
+_desc_await 0
+case "$(cli_cmd_status)" in
+    *awaiting:*) _assert_fail "status shows no awaiting row when the flag is off" ;;
+    *) printf '  ok: status shows no awaiting row when the flag is off\n' ;;
+esac
+retire_stub_helper
+rm -f "$(sess_desc_path)"
+
 # --- macon done ---------------------------------------------------------------
 
 # No session armed: there is no path to resolve, and inventing one would leave

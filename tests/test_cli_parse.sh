@@ -55,6 +55,19 @@ cli_parse_on 8
 assert_eq "1" "$OPT_ANNOUNCE" "a later parse without the flags announces again"
 assert_eq "0" "$OPT_QUIET" "and talks again"
 
+# --- --await-done ------------------------------------------------------------
+#
+# Off unless asked: an ambient `done` from a hook can end a night that a tmux
+# job was the point of, and the forgotten flag costs nothing while the
+# forgotten opt-out costs the work. The spec's recoverability argument, as a
+# default.
+cli_parse_on 8
+assert_eq "0" "$OPT_AWAIT_DONE" "ambient done is not awaited unless asked"
+cli_parse_on 8 --await-done
+assert_eq "1" "$OPT_AWAIT_DONE" "--await-done turns it on"
+assert_ok "run accepts --await-done too" cli_parse_on --wrap --max 2 --await-done
+assert_eq "1" "$OPT_AWAIT_DONE" "and records it"
+
 # --- what --quiet actually silences -----------------------------------------
 #
 # The gate is a function, not a redirection of the whole command, because
