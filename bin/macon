@@ -98,8 +98,11 @@ usage:
   macon run --max <hours> -- <cmd>
                                   keep it awake while <cmd> runs
   macon off                       restore power configuration now
-  macon done [--grace N] [--auto] declare the work finished; macon restores
+  macon done [--grace N] [--auto] [--host-pid N]
+                                  declare the work finished; macon restores
                                   at its next poll, no password needed
+                                  (--host-pid: the host session this stop
+                                  belongs to; written by a host's installer)
   macon undone [--auto]           withdraw a pending 'macon done' before
                                   its grace runs out
                                   (--auto: the silent form a host's hooks use;

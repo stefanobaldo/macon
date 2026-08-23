@@ -64,7 +64,8 @@ _macon() {
                     ;;
                 done)
                     _arguments '--grace[seconds to wait before the sentinel lands]:seconds:' \
-                        '--auto[silent form for hooks; acts only on a session armed --await-done]'
+                        '--auto[silent form for hooks; acts only on a session armed --await-done]' \
+                        '--host-pid[the host session this stop belongs to]:pid:'
                     ;;
                 undone)
                     _arguments '--auto[silent form for hooks; acts only on a session armed --await-done]'
